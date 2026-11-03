@@ -10,7 +10,7 @@ makara_connect <- function () {
 }
 
 targets_makara <- list(
-  tar_target(makara_exclude_organizations, c("DFO", "JASCO", "CORNELL", "ORSTED", "MEDMR")),
+  tar_target(makara_exclude_organizations, c("DFO", "JASCO", "CORNELL", "ORSTED", "TEST")),
   tar_target(makara_db, {
     con <- makara_connect()
 
@@ -20,7 +20,7 @@ targets_makara <- list(
       collect()
     call_types <- tbl(con, "call_types") |> 
       collect()
-    reference_codes <- tbl(con, "reference_codes") |> 
+    reference_codes <- tbl(con, "v_reference") |> 
       collect()
     
     organizations <- tbl(con, "organizations") |>
