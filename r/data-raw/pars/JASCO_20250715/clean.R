@@ -70,3 +70,10 @@ convert_legacy_submission(
   organization_code = "RUTGERS",
   project_funding = NA_character_
 )
+
+# update POC
+metadata <- read_csv(file.path(dir, "clean/metadata.csv"), col_types = cols(.default = col_character()), na = c("N/A", "NA", "")) |> 
+  mutate(
+    points_of_contact = "Grace Saba <saba@marine.rutgers.edu>, Rutgers Ecosystem Data Team <ecosystemdata@marine.rutgers.edu>"
+  )
+write_csv(metadata, file.path(dir, "clean/metadata.csv"), na = "")
