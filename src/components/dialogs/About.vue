@@ -105,6 +105,19 @@
       <h2 class="text-h6 mb-2">Latest Updates</h2>
 
       <div class="text-subtitle-1 font-weight-bold text-medium-emphasis mt-4">
+        v1.3.12 | December 18, 2026
+      </div>
+      <div>Enhancements:</div>
+      <ul class="ml-4">
+        <li>Replaced the charting library used for the daily detection chart. The chart now resizes with the window and has clearer date labels for short time periods.</li>
+      </ul>
+      <div>Fix:</div>
+      <ul class="ml-4">
+        <li>Removed the empty "Total Days" row from the daily detection chart.</li>
+        <li>Updated dependencies to fix security vulnerabilities.</li>
+      </ul>
+
+      <div class="text-subtitle-1 font-weight-bold text-medium-emphasis mt-4">
         v1.3.11 | September 25, 2026
       </div>
       <div>Fix:</div>
