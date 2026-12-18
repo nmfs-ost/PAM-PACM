@@ -85,7 +85,7 @@
             <div v-if="isSiteView" class="text-subtitle-2 text-grey-darken-1">
               Shaded periods indicate unmonitored gaps between deployments.
             </div>
-            <highcharts class="chart" :options="chart"></highcharts>
+            <div ref="chart" class="chart"></div>
           </template>
 
           <template v-if="activeCitations.length > 0">
@@ -126,6 +126,10 @@
 <script>
 import { mapActions, mapGetters } from 'vuex'
 import moment from 'moment'
+import * as echarts from 'echarts/core'
+import { ScatterChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent, ToolboxComponent, DataZoomComponent, MarkAreaComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
 
 import evt from '@/lib/events'
 import { xf } from '@/lib/crossfilter'
@@ -133,64 +137,15 @@ import { detectionTypes, detectionTypesMap } from '@/lib/constants'
 import { monitoringPeriodLabels, dutyCycleLabel } from '@/lib/tip'
 import { createContributorCitation, parseCitationCodes } from '@/lib/citations'
 
+// register only the echarts parts this chart uses, to keep the bundle small
+echarts.use([ScatterChart, GridComponent, TooltipComponent, ToolboxComponent, DataZoomComponent, MarkAreaComponent, CanvasRenderer])
+
 export default {
   name: 'DeploymentDetail',
   data () {
     return {
       detectionTypesMap,
-      index: 0,
-      chart: {
-        chart: {
-          type: 'scatter',
-          zoomType: 'x',
-          height: 360,
-          marginRight: 50,
-          marginLeft: 70
-        },
-        plotOptions: {
-          series: {
-            turboThreshold: 100000
-          }
-        },
-        title: {
-          text: undefined
-        },
-        legend: {
-          enabled: false
-        },
-        tooltip: {
-          headerFormat: '<span style="font-size: 10px">{point.key}</span><br/>',
-          pointFormat: '{series.name}: <b>{point.label}</b>',
-          dateTimeLabelFormats: {
-            day: '%b %e, %Y',
-            hour: '%b %e, %Y',
-            minute: '%b %e, %Y'
-          }
-        },
-        xAxis: {
-          type: 'datetime',
-          dateTimeLabelFormats: {
-            week: '%b %d'
-          },
-          title: {
-            text: 'Date'
-          }
-        },
-        yAxis: {
-          title: {
-            text: undefined
-          },
-          type: 'category',
-          categories: detectionTypes.filter(d => d.id !== 'rd').map(d => d.label),
-          reversed: true,
-          min: 0,
-          max: detectionTypes.length - 2,
-          labels: {
-            step: 1
-          }
-        },
-        series: []
-      }
+      index: 0
     }
   },
   computed: {
@@ -366,12 +321,15 @@ export default {
   },
   mounted () {
     this.updateChart()
+    window.addEventListener('resize', this.resizeChart)
 
     evt.$on('xf:dataAdded', this.updateChart)
     evt.$on('xf:dataRemoved', this.updateChart)
     evt.$on('xf:filtered', this.updateChart)
   },
   beforeUnmount () {
+    window.removeEventListener('resize', this.resizeChart)
+    if (this.chartInstance) this.chartInstance.dispose()
     evt.$off('xf:dataAdded', this.updateChart)
     evt.$off('xf:dataRemoved', this.updateChart)
     evt.$off('xf:filtered', this.updateChart)
@@ -454,35 +412,29 @@ export default {
       if (this.activeTheme && this.activeTheme.deploymentsOnly) return
 
       const ids = detectionTypes.map(d => d.id)
+      // 'd' (Total Days) is a summary type, not a daily result, so it gets no row
+      const categories = detectionTypes.filter(d => d.id !== 'd').map(d => d.label)
 
       const allIds = this.selectedDeployments.map(d => d.id)
       const detections = xf.all().filter(d => allIds.includes(d.id))
-      // if (this.isSiteView) {
-      const values = detections.map((d) => {
-        if (!d.presence) return null
-        const status = detectionTypes.find(s => s.id === d.presence)
-        return {
-          x: (new Date(d.date)).valueOf(),
-          y: ids.indexOf(d.presence),
-          label: status.label,
-          marker: {
-            fillColor: status.color
+      const values = detections
+        .filter(d => d.presence)
+        .map((d) => {
+          const status = detectionTypes.find(s => s.id === d.presence)
+          return {
+            value: [(new Date(d.date)).valueOf(), ids.indexOf(d.presence)],
+            name: status.label,
+            itemStyle: {
+              color: status.color
+            }
           }
-        }
-      })
-      this.chart.series = [{
-        name: 'Result',
-        data: values
-      }]
+        })
 
-      // const filteredDetections = xf.allFiltered().filter(d => allIds.includes(d.id))
       const filteredDetections = xf.allFiltered().filter(d => allIds.includes(d.id))
       const minDetectionDate = Math.min(...filteredDetections.map(d => new Date(d.date)).filter(d => d !== null))
       const maxDetectionDate = Math.max(...filteredDetections.map(d => new Date(d.date)).filter(d => d !== null))
-      this.chart.xAxis.min = minDetectionDate
-      this.chart.xAxis.max = maxDetectionDate
 
-      // compute gaps between deployments for shaded plotBands
+      // compute gaps between deployments for shaded bands
       const intervals = this.selectedDeployments
         .map(d => ({
           start: moment.utc(d.analysis_start_date),
@@ -490,8 +442,7 @@ export default {
         }))
         .filter(iv => iv.start.isValid() && iv.end.isValid())
         .sort((a, b) => a.start.valueOf() - b.start.valueOf())
-      console.log('[DeploymentDetail.updateChart] intervals', intervals)
-      const plotBands = []
+      const gapBands = []
       for (let i = 1; i < intervals.length; i++) {
         const prevEnd = intervals[i - 1].end
         const nextStart = intervals[i].start
@@ -499,25 +450,131 @@ export default {
             nextStart.diff(prevEnd, 'days') > 1 &&
             nextStart.isAfter(minDetectionDate) &&
             prevEnd.isBefore(maxDetectionDate)) {
-          console.log('[DeploymentDetail.updateChart] plotBand', {
-            from: prevEnd.format('YYYY-MM-DD'),
-            to: nextStart.format('YYYY-MM-DD')
-          })
-          plotBands.push({
-            from: prevEnd.add(12, 'hours').valueOf(),
-            to: nextStart.subtract(12, 'hours').valueOf(),
-            color: 'rgba(0, 0, 0, 0.06)'
-          })
+          // a band with only xAxis set spans the full height of the plot
+          gapBands.push([
+            { xAxis: prevEnd.add(12, 'hours').valueOf() },
+            { xAxis: nextStart.subtract(12, 'hours').valueOf() }
+          ])
         }
       }
-      console.log('[DeploymentDetail.updateChart] plotBands', plotBands)
-      this.chart.xAxis.plotBands = plotBands
+
+      // For short periods, the default echarts time ticks mix month names with
+      // uneven day numbers (e.g. "29 May 6 8"), so set the ticks here:
+      // weekly up to 6 weeks, the 1st and 15th of each month up to 6 months.
+      // Longer periods keep the default ticks.
+      const spanDays = (maxDetectionDate - minDetectionDate) / (24 * 3600 * 1000)
+      const tickValues = []
+      if (isFinite(spanDays) && spanDays <= 42) {
+        const tick = moment.utc(minDetectionDate).startOf('day')
+        while (tick.valueOf() <= maxDetectionDate) {
+          tickValues.push(tick.valueOf())
+          tick.add(7, 'days')
+        }
+      } else if (isFinite(spanDays) && spanDays <= 183) {
+        const month = moment.utc(minDetectionDate).startOf('month')
+        while (month.valueOf() <= maxDetectionDate) {
+          const first = month.valueOf()
+          const fifteenth = month.clone().date(15).valueOf()
+          if (first >= minDetectionDate && first <= maxDetectionDate) tickValues.push(first)
+          if (fifteenth >= minDetectionDate && fifteenth <= maxDetectionDate) tickValues.push(fifteenth)
+          month.add(1, 'month')
+        }
+      }
+      const xAxisLabel = { hideOverlap: true }
+      const xAxisTick = {}
+      if (tickValues.length > 0) {
+        xAxisLabel.customValues = tickValues
+        xAxisLabel.formatter = value => moment.utc(value).format('MMM D')
+        xAxisTick.customValues = tickValues
+      }
+
+      const option = {
+        // dates are UTC days, so show them in UTC instead of browser local time
+        useUTC: true,
+        animation: false,
+        grid: {
+          top: 40,
+          right: 50,
+          bottom: 50,
+          left: 100
+        },
+        toolbox: {
+          right: 50,
+          feature: {
+            // drag a box over the chart to zoom the x axis only
+            dataZoom: {
+              yAxisIndex: 'none',
+              title: { zoom: 'Zoom', back: 'Undo zoom' }
+            },
+            restore: { title: 'Reset zoom' }
+          }
+        },
+        tooltip: {
+          trigger: 'item',
+          formatter: (params) => {
+            const date = moment.utc(params.value[0]).format('MMM D, YYYY')
+            return `<span style="font-size: 10px">${date}</span><br/>Result: <b>${params.name}</b>`
+          }
+        },
+        xAxis: {
+          type: 'time',
+          name: 'Date',
+          nameLocation: 'middle',
+          nameGap: 30,
+          min: isFinite(minDetectionDate) ? minDetectionDate : undefined,
+          max: isFinite(maxDetectionDate) ? maxDetectionDate : undefined,
+          axisLabel: xAxisLabel,
+          axisTick: xAxisTick,
+          splitLine: { show: false }
+        },
+        yAxis: {
+          type: 'category',
+          data: categories,
+          // list the first category (Detected) at the top
+          inverse: true,
+          axisLabel: { interval: 0 },
+          splitLine: { show: true }
+        },
+        series: [{
+          name: 'Result',
+          type: 'scatter',
+          symbolSize: 8,
+          data: values,
+          markArea: {
+            silent: true,
+            itemStyle: { color: 'rgba(0, 0, 0, 0.06)' },
+            data: gapBands
+          }
+        }]
+      }
+
+      // the chart div is inside the dialog, so it exists only after the dialog renders
+      this.$nextTick(() => this.renderChart(option))
+    },
+    renderChart (option) {
+      const el = this.$refs.chart
+      if (!el) return
+      // the dialog removes and re-creates the div when it closes and opens,
+      // so make a new chart when the div changed
+      if (!this.chartInstance || this.chartInstance.getDom() !== el) {
+        if (this.chartInstance) this.chartInstance.dispose()
+        this.chartInstance = echarts.init(el)
+      }
+      // notMerge clears the previous deployment's data and zoom
+      this.chartInstance.setOption(option, { notMerge: true })
+    },
+    resizeChart () {
+      if (this.chartInstance) this.chartInstance.resize()
     }
   }
 }
 </script>
 
 <style scoped>
+.chart {
+  height: 360px;
+}
+
 .deployment-detail-dialog {
   max-height: calc(100vh - 48px);
 }

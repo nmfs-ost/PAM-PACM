@@ -6,7 +6,6 @@ import router from './router'
 import { initConstants } from './lib/constants'
 
 import vuetify from './plugins/vuetify'
-import HighchartsVue from './plugins/highcharts'
 import Vue3Tour from 'vue3-tour'
 
 import './plugins/dc'
@@ -26,7 +25,6 @@ initConstants()
       .use(store)
       .use(router)
       .use(vuetify)
-      .use(HighchartsVue)
       .use(Vue3Tour)
 
       return router.isReady().then(() => app.mount('#app'))
